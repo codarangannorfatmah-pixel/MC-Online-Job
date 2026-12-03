@@ -993,25 +993,124 @@ function resetFilters() {
 document.getElementById("resetFilters").addEventListener("click", resetFilters);
 
 /* MODALS */
+
+/* MODALS */
 function openModal(kind) {
-  const titles = {
-    login: "Log In",
-    register: "Create an Account",
-    post: "Post a Job"
-  };
+  const modal = document.getElementById("modal");
+  const modalTitle = document.getElementById("modalTitle");
+  const modalContent = document.getElementById("modalContent");
 
-  document.getElementById("modalTitle").textContent =
-    titles[kind] || "PartTimeMC";
+  if (kind === "register") {
+    modalTitle.textContent = "Create Your PartTimeMC Account";
 
-  document.getElementById("modalContent").innerHTML = `
-    <p class="notice">
-      This feature is currently a preview. Account registration,
-      login, and job posting will be enabled after we connect
-      the website to a secure database.
-    </p>
-  `;
+    modalContent.innerHTML = `
+      <form class="auth-form" onsubmit="return false;">
+        <div class="form-field">
+          <label for="registerName">Full Name</label>
+          <input type="text" id="registerName"
+            placeholder="Enter your full name"
+            autocomplete="name" required>
+        </div>
 
-  document.getElementById("modal").classList.add("show");
+        <div class="form-field">
+          <label for="registerEmail">Email Address</label>
+          <input type="email" id="registerEmail"
+            placeholder="Enter your email"
+            autocomplete="email" required>
+        </div>
+
+        <div class="form-field">
+          <label for="registerPassword">Password</label>
+          <input type="password" id="registerPassword"
+            placeholder="At least 6 characters"
+            minlength="6" autocomplete="new-password" required>
+        </div>
+
+        <div class="form-field">
+          <label for="confirmPassword">Confirm Password</label>
+          <input type="password" id="confirmPassword"
+            placeholder="Re-enter your password"
+            minlength="6" autocomplete="new-password" required>
+        </div>
+
+        <div class="form-field">
+          <label for="accountType">I want to register as:</label>
+          <select id="accountType" required>
+            <option value="">Choose account type</option>
+            <option value="job_seeker">Job Seeker</option>
+            <option value="employer">Employer</option>
+          </select>
+        </div>
+
+        <button type="button" class="btn primary" disabled>
+          Create Account (Coming Soon)
+        </button>
+
+        <p class="auth-switch">
+          Already have an account?
+          <button type="button" onclick="openModal('login')">
+            Log In
+          </button>
+        </p>
+      </form>
+    `;
+
+  } else if (kind === "login") {
+    modalTitle.textContent = "Welcome Back!";
+
+    modalContent.innerHTML = `
+      <form class="auth-form" onsubmit="return false;">
+        <div class="form-field">
+          <label for="loginEmail">Email Address</label>
+          <input type="email" id="loginEmail"
+            placeholder="Enter your email"
+            autocomplete="email" required>
+        </div>
+
+        <div class="form-field">
+          <label for="loginPassword">Password</label>
+          <input type="password" id="loginPassword"
+            placeholder="Enter your password"
+            autocomplete="current-password" required>
+        </div>
+
+        <button type="button" class="btn primary" disabled>
+          Log In (Coming Soon)
+        </button>
+
+        <p class="auth-switch">
+          Don't have an account?
+          <button type="button" onclick="openModal('register')">
+            Sign Up
+          </button>
+        </p>
+      </form>
+    `;
+
+  } else if (kind === "post") {
+    modalTitle.textContent = "Post a Job";
+
+    modalContent.innerHTML = `
+      <p class="notice">
+        To post a job, you must have an Employer account.
+        Please register or log in using your Employer account.
+      </p>
+
+      <button class="btn primary"
+        onclick="openModal('register')">
+        Register as an Employer
+      </button>
+
+      <p class="auth-switch">
+        Already registered?
+        <button type="button" onclick="openModal('login')">
+          Log In
+        </button>
+      </p>
+    `;
+  }
+
+  modal.classList.add("show");
 }
 
 function closeModal() {
