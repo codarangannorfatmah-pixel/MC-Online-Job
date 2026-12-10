@@ -462,6 +462,14 @@ footer p { color: #b8c3d7; font-size: 13px; }
   line-height: 1.5;
 }
 
+.account-nav { display:flex; align-items:center; gap:10px; font-size:13px; font-weight:700; }
+.account-nav[hidden] { display:none; }
+.account-nav span { max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.auth-error { background:#fff0f0; color:#a12626; }
+.auth-success { background:#eaf7ef; color:#176b3a; }
+.auth-message { margin:0 0 14px; }
+.auth-form button:disabled { opacity:.65; cursor:wait; }
+
 /* AUTHENTICATION MODAL */
 
 .modal-box:has(.auth-form) {
@@ -507,9 +515,13 @@ footer p { color: #b8c3d7; font-size: 13px; }
       <a href="#categories">Categories</a>
       <a href="#how">How It Works</a>
     </nav>
-    <div class="nav-actions">
-      <button class="btn outline" onclick="openModal('login')">Log In</button>
-      <button class="btn primary" onclick="openModal('register')">Get Started</button>
+    <div class="nav-actions" id="authNav">
+      <button class="btn outline" id="loginNavButton" onclick="openModal('login')">Log In</button>
+      <button class="btn primary" id="registerNavButton" onclick="openModal('register')">Get Started</button>
+      <span id="accountNav" class="account-nav" hidden>
+        <span id="accountNavName"></span>
+        <button class="btn outline" onclick="logoutAccount()">Log Out</button>
+      </span>
       <button class="menu-toggle" aria-label="Toggle navigation" onclick="toggleMenu()">☰</button>
     </div>
   </div>
@@ -1144,7 +1156,7 @@ function openModal(kind) {
     modalTitle.textContent = "Create Your PartTimeMC Account";
 
     modalContent.innerHTML = `
-      <form class="auth-form" onsubmit="return false;">
+      <form class="auth-form" onsubmit="registerAccount(event); return false;">
         <div class="form-field">
           <label for="registerName">Full Name</label>
           <input type="text" id="registerName"
@@ -1182,9 +1194,7 @@ function openModal(kind) {
           </select>
         </div>
 
-        <button type="button" class="btn primary" disabled>
-          Create Account (Coming Soon)
-        </button>
+        <button type="submit" class="btn primary" id="registerSubmit">Create Account</button>
 
         <p class="auth-switch">
           Already have an account?
@@ -1199,7 +1209,7 @@ function openModal(kind) {
     modalTitle.textContent = "Welcome Back!";
 
     modalContent.innerHTML = `
-      <form class="auth-form" onsubmit="return false;">
+      <form class="auth-form" onsubmit="loginAccount(event); return false;">
         <div class="form-field">
           <label for="loginEmail">Email Address</label>
           <input type="email" id="loginEmail"
@@ -1214,10 +1224,11 @@ function openModal(kind) {
             autocomplete="current-password" required>
         </div>
 
-        <button type="button" class="btn primary" disabled>
-          Log In (Coming Soon)
-        </button>
+        <button type="submit" class="btn primary" id="loginSubmit">Log In</button>
 
+        <p class="auth-switch">
+          <button type="button" onclick="resetPassword()">Forgot password?</button>
+        </p>
         <p class="auth-switch">
           Don't have an account?
           <button type="button" onclick="openModal('register')">
@@ -1279,10 +1290,14 @@ renderJobs();
 
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-app.js";
-  import { getAuth } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
-  import { getFirestore } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
+  import {
+    getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword,
+    signOut, onAuthStateChanged, sendPasswordResetEmail
+  } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
+  import {
+    getFirestore, doc, setDoc, getDoc, serverTimestamp
+  } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 
-  // PartTimeMC Firebase configuration
   const firebaseConfig = {
     apiKey: "AIzaSyAmy7nZs0wH41HCjuUjV3lOUdmgIv4pZtI",
     authDomain: "parttimemc.firebaseapp.com",
@@ -1293,12 +1308,171 @@ renderJobs();
     measurementId: "G-N29X14NN3G"
   };
 
-  // Initialize Firebase
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
   const db = getFirestore(app);
 
-  console.info("PartTimeMC Firebase connected successfully!");
+  function showAuthMessage(message, type = "error") {
+    const form = document.querySelector(".auth-form");
+    if (!form) return;
+    let box = form.querySelector(".auth-message");
+    if (!box) {
+      box = document.createElement("div");
+      box.className = "auth-message";
+      form.prepend(box);
+    }
+    box.textContent = message;
+    box.classList.toggle("auth-error", type === "error");
+    box.classList.toggle("auth-success", type === "success");
+  }
+
+  function friendlyAuthError(error) {
+    const messages = {
+      "auth/email-already-in-use": "This email is already registered. Please log in instead.",
+      "auth/invalid-email": "Please enter a valid email address.",
+      "auth/weak-password": "Please choose a stronger password with at least 6 characters.",
+      "auth/invalid-credential": "The email or password is incorrect.",
+      "auth/user-not-found": "No account was found with this email.",
+      "auth/wrong-password": "The email or password is incorrect.",
+      "auth/too-many-requests": "Too many attempts. Please wait a while and try again.",
+      "auth/network-request-failed": "Network connection problem. Please check your internet."
+    };
+    return messages[error.code] || "Something went wrong. Please try again.";
+  }
+
+  window.registerAccount = async function(event) {
+    event?.preventDefault();
+    const form = document.querySelector(".auth-form");
+    if (!form || !form.reportValidity()) return;
+
+    const name = document.getElementById("registerName").value.trim();
+    const email = document.getElementById("registerEmail").value.trim().toLowerCase();
+    const password = document.getElementById("registerPassword").value;
+    const confirmPassword = document.getElementById("confirmPassword").value;
+    const role = document.getElementById("accountType").value;
+    const submit = document.getElementById("registerSubmit");
+
+    if (password !== confirmPassword) {
+      showAuthMessage("Your passwords do not match.");
+      return;
+    }
+    if (!role) {
+      showAuthMessage("Please choose whether you are registering as a job seeker or employer.");
+      return;
+    }
+
+    submit.disabled = true;
+    submit.textContent = "Creating account…";
+
+    try {
+      const credential = await createUserWithEmailAndPassword(auth, email, password);
+      await setDoc(doc(db, "users", credential.user.uid), {
+        uid: credential.user.uid,
+        fullName: name,
+        email,
+        role,
+        employerStatus: role === "employer" ? "pending" : null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+
+      showAuthMessage(
+        role === "employer"
+          ? "Your account was created. Employer accounts need verification before job posting is enabled."
+          : "Your account was created successfully. Welcome to PartTimeMC!",
+        "success"
+      );
+      setTimeout(() => window.closeModal(), 1800);
+    } catch (error) {
+      console.error("Registration error:", error);
+      showAuthMessage(friendlyAuthError(error));
+      submit.disabled = false;
+      submit.textContent = "Create Account";
+    }
+  };
+
+  window.loginAccount = async function(event) {
+    event?.preventDefault();
+    const form = document.querySelector(".auth-form");
+    if (!form || !form.reportValidity()) return;
+
+    const email = document.getElementById("loginEmail").value.trim().toLowerCase();
+    const password = document.getElementById("loginPassword").value;
+    const submit = document.getElementById("loginSubmit");
+    submit.disabled = true;
+    submit.textContent = "Logging in…";
+
+    try {
+      const credential = await signInWithEmailAndPassword(auth, email, password);
+      const profile = await getDoc(doc(db, "users", credential.user.uid));
+      if (!profile.exists()) {
+        await signOut(auth);
+        throw new Error("Your account profile is missing. Please contact PartTimeMC support.");
+      }
+      showAuthMessage("You are now logged in.", "success");
+      setTimeout(() => window.closeModal(), 900);
+    } catch (error) {
+      console.error("Login error:", error);
+      showAuthMessage(error.message?.startsWith("Your account profile")
+        ? error.message : friendlyAuthError(error));
+      submit.disabled = false;
+      submit.textContent = "Log In";
+    }
+  };
+
+  window.logoutAccount = async function() {
+    try {
+      await signOut(auth);
+      window.openModal("login");
+    } catch (error) {
+      console.error("Logout error:", error);
+      alert("We could not log you out. Please try again.");
+    }
+  };
+
+  window.resetPassword = async function() {
+    const email = document.getElementById("loginEmail")?.value.trim();
+    if (!email) {
+      showAuthMessage("Enter your email address first, then choose Forgot password.");
+      return;
+    }
+    try {
+      await sendPasswordResetEmail(auth, email);
+      showAuthMessage("Password reset instructions have been sent to your email.", "success");
+    } catch (error) {
+      showAuthMessage(friendlyAuthError(error));
+    }
+  };
+
+  onAuthStateChanged(auth, async user => {
+    const loginButton = document.getElementById("loginNavButton");
+    const registerButton = document.getElementById("registerNavButton");
+    const accountNav = document.getElementById("accountNav");
+    const accountName = document.getElementById("accountNavName");
+
+    if (!user) {
+      loginButton.hidden = false;
+      registerButton.hidden = false;
+      accountNav.hidden = true;
+      return;
+    }
+
+    try {
+      const profileSnapshot = await getDoc(doc(db, "users", user.uid));
+      const profile = profileSnapshot.exists() ? profileSnapshot.data() : {};
+      const roleLabel = profile.role === "employer" ? "Employer" : "Job Seeker";
+      accountName.textContent = profile.fullName || user.email || roleLabel;
+      accountName.title = roleLabel +
+        (profile.role === "employer" ? " · " + (profile.employerStatus || "pending") : "");
+      loginButton.hidden = true;
+      registerButton.hidden = true;
+      accountNav.hidden = false;
+    } catch (error) {
+      console.error("Could not load account profile:", error);
+    }
+  });
+
+  console.info("PartTimeMC Firebase authentication is ready.");
 </script>
 
 </body>
