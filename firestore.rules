@@ -1,0 +1,136 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.token.admin == true;
+    }
+
+    function ownsUser(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    function userProfile(userId) {
+      return get(/databases/$(database)/documents/users/$(userId)).data;
+    }
+
+    function isApprovedEmployer() {
+      return signedIn()
+        && userProfile(request.auth.uid).role == 'employer'
+        && userProfile(request.auth.uid).employerStatus == 'approved';
+    }
+
+    match /users/{userId} {
+      allow create: if ownsUser(userId)
+        && request.resource.data.keys().hasOnly([
+          'uid', 'fullName', 'email', 'role',
+          'employerStatus', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'uid', 'fullName', 'email', 'role',
+          'employerStatus', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.uid == userId
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() >= 2
+        && request.resource.data.role in ['job_seeker', 'employer']
+        && (
+          (request.resource.data.role == 'job_seeker'
+            && request.resource.data.employerStatus == null)
+          ||
+          (request.resource.data.role == 'employer'
+            && request.resource.data.employerStatus == 'pending')
+        )
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow read: if ownsUser(userId) || isAdmin();
+
+      allow update: if isAdmin()
+        || (
+          ownsUser(userId)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['fullName', 'updatedAt'])
+          && request.resource.data.fullName is string
+          && request.resource.data.fullName.size() >= 2
+          && request.resource.data.updatedAt == request.time
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    match /jobs/{jobId} {
+      allow create: if isApprovedEmployer()
+        && request.resource.data.employerId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time;
+
+      allow read: if resource.data.status == 'published'
+        || (signedIn() && resource.data.employerId == request.auth.uid)
+        || isAdmin();
+
+      allow update: if isAdmin()
+        || (
+          isApprovedEmployer()
+          && resource.data.employerId == request.auth.uid
+          && request.resource.data.employerId == resource.data.employerId
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly([
+              'title', 'category', 'location', 'workMode', 'type',
+              'salary', 'description', 'responsibilities',
+              'qualifications', 'applicationInstructions', 'updatedAt'
+            ])
+          && request.resource.data.updatedAt == request.time
+        );
+
+      allow delete: if isAdmin()
+        || (
+          isApprovedEmployer()
+          && resource.data.employerId == request.auth.uid
+          && resource.data.status == 'pending'
+        );
+    }
+
+    match /applications/{applicationId} {
+      allow create: if signedIn()
+        && userProfile(request.auth.uid).role == 'job_seeker'
+        && request.resource.data.applicantId == request.auth.uid
+        && request.resource.data.status == 'submitted'
+        && request.resource.data.createdAt == request.time
+        && exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId))
+        && get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.status == 'published';
+
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.applicantId == request.auth.uid)
+        || (
+          signedIn()
+          && exists(/databases/$(database)/documents/jobs/$(resource.data.jobId))
+          && get(/databases/$(database)/documents/jobs/$(resource.data.jobId)).data.employerId == request.auth.uid
+        );
+
+      allow update: if isAdmin()
+        || (
+          signedIn()
+          && exists(/databases/$(database)/documents/jobs/$(resource.data.jobId))
+          && get(/databases/$(database)/documents/jobs/$(resource.data.jobId)).data.employerId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.status in ['reviewing', 'accepted', 'rejected']
+        )
+        || (
+          signedIn()
+          && resource.data.applicantId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.status == 'withdrawn'
+        );
+
+      allow delete: if isAdmin();
+    }
+  }
+}
